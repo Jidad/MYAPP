@@ -1,0 +1,106 @@
+# ============================================================
+# FILE: .github/workflows/deploy.yml
+# PURPOSE: Automatically test, build, and deploy the app
+#          every time you push code to the "main" branch.
+# ============================================================
+
+name: CI/CD Pipeline  # This name appears in GitHub's "Actions" tab
+
+# TRIGGER: When does this pipeline run?
+on:
+  push:
+    branches:
+      - main          # Runs on every push to the main branch
+  pull_request:
+    branches:
+      - main          # Also runs on pull requests targeting main (tests only)
+
+# JOBS: The steps the pipeline will execute
+jobs:
+
+  # ──────────────────────────────────────────────
+  # JOB 1: TEST
+  # Run this first. If tests fail, stop everything.
+  # ──────────────────────────────────────────────
+  test:
+    name: Run Tests               # Label shown in GitHub Actions UI
+    runs-on: ubuntu-latest        # Use a fresh Ubuntu virtual machine
+
+    steps:
+      # Step 1: Download your repository code onto the VM
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      # Step 2: Install Node.js (version 18) on the VM
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "18"
+          cache: "npm"            # Cache npm packages to speed up future runs
+          cache-dependency-path: my-app/package.json
+
+      # Step 3: Install all project dependencies (from package.json)
+      - name: Install dependencies
+        working-directory: my-app  # Run this command inside the my-app folder
+        run: npm install
+
+      # Step 4: Run the automated tests
+      - name: Run tests
+        working-directory: my-app
+        run: npm test
+        env:
+          CI: true                # Tells React to run tests in CI mode (no watch)
+
+  # ──────────────────────────────────────────────
+  # JOB 2: BUILD & DEPLOY
+  # Only runs AFTER the test job passes.
+  # Only runs on pushes to main (not pull requests).
+  # ──────────────────────────────────────────────
+  deploy:
+    name: Build and Deploy
+    runs-on: ubuntu-latest
+    needs: test                   # Wait for "test" job to finish successfully
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+
+    steps:
+      # Step 1: Download your code again (each job starts fresh)
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      # Step 2: Install Node.js
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "18"
+          cache: "npm"
+          cache-dependency-path: my-app/package.json
+
+      # Step 3: Install dependencies
+      - name: Install dependencies
+        working-directory: my-app
+        run: npm install
+
+      # Step 4: Build the production-ready app (creates the /build folder)
+      - name: Build app
+        working-directory: my-app
+        run: npm run build
+        env:
+          CI: false               # Prevents treating warnings as errors during build
+
+      # Step 5: Deploy the /build folder to Netlify
+      # IMPORTANT: You must add NETLIFY_AUTH_TOKEN and NETLIFY_SITE_ID
+      #            as secrets in your GitHub repository settings.
+      #            (Settings → Secrets and variables → Actions → New repository secret)
+      - name: Deploy to Netlify
+        uses: nwtgck/actions-netlify@v3.0
+        with:
+          publish-dir: "./my-app/build"   # The folder to deploy
+          production-branch: main          # Deploy as "production" when pushing to main
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          deploy-message: "Deploy from GitHub Actions — commit ${{ github.sha }}"
+          enable-pull-request-comment: true     # Post deploy preview link on PRs
+          enable-commit-comment: true            # Post deploy link on commits
+        env:
+          NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
+          NETLIFY_SITE_ID: ${{ secrets.NETLIFY_SITE_ID }}
+        timeout-minutes: 5
